@@ -59,11 +59,33 @@ Create an MCP configuration file in your IDE's configuration directory:
 }
 ```
 
+#### Option 3: Xquik OpenAPI
+
+Xquik publishes an OpenAPI document for X/Twitter automation workflows. Its
+security scheme declares the `x-api-key` header, so `swagger-mcp` can inject the
+configured API key when testing endpoints from the spec.
+
+```json
+"swagger-mcp": {
+  "command": "npx",
+  "args": [
+    "-y",
+    "swagger-mcp@latest"
+  ],
+  "env": {
+    "API_BASE_URL": "https://xquik.com",
+    "API_DOCS_URL": "https://xquik.com/openapi.json",
+    "API_KEY": "your-xquik-api-key-here"
+  }
+}
+```
+
 ## Configuration Options
 
 - `API_BASE_URL` - Base URL for your API (e.g., `https://api.example.com`) **[Required]**
 - `API_DOCS_URL` - Direct URL to Swagger/OpenAPI JSON/YAML (optional, will be auto-discovered)
-- `API_KEY` - API key for authentication (used as Bearer token)
+- `API_KEY` - API key for authentication. Uses the OpenAPI-declared `apiKey`
+  header when present, otherwise uses a Bearer token.
 - `API_USERNAME` - Username for basic authentication
 - `API_PASSWORD` - Password for basic authentication
 
@@ -71,7 +93,8 @@ Create an MCP configuration file in your IDE's configuration directory:
 
 The server intelligently handles authentication:
 
-1. **For API requests**: Uses API_KEY as Bearer token, falls back to Basic auth
+1. **For API requests**: Uses OpenAPI `apiKey` header schemes when present, then
+   uses API_KEY as a Bearer token, and falls back to Basic auth
 2. **For authentication endpoints**: Auto-injects username/password credentials
 3. **Token management**: Automatically stores and reuses tokens from login responses
 4. **Auto-refresh**: Attempts to refresh tokens on 401 Unauthorized responses
@@ -136,3 +159,5 @@ MIT License - see [LICENSE](LICENSE) file for details.
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+Xquik is an independent third-party service. Not affiliated with X Corp. "Twitter" and "X" are trademarks of X Corp.

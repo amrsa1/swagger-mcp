@@ -13,6 +13,11 @@ import path from 'path';
 import chalk from 'chalk';
 import { URL } from 'url';
 import { readFileSync } from 'fs';
+import {
+  determineAuthHeaders,
+  getDeclaredCredentialHeaderNames,
+  hasHeader,
+} from './auth.js';
 
 const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const VERSION = packageJson.version;
@@ -542,6 +547,7 @@ function getEndpointDetails(path, method) {
 async function executeApiRequest(method, path, params = {}, body = null, headers = {}) {
   try {
     const url = buildUrl(path, params);
+    const automaticAuthHeaderNames = getDeclaredCredentialHeaderNames(swaggerDoc);
     const requestOptions = {
       method: method.toUpperCase(),
       headers: {
@@ -575,21 +581,28 @@ async function executeApiRequest(method, path, params = {}, body = null, headers
         }
       }
     } else {
-      if (!headers.Authorization) {
-        if (authTokens.apiAccess) {
-          requestOptions.headers['Authorization'] = `Bearer ${authTokens.apiAccess}`;
-          log.info(`Using stored API token for authorization`);
-        } 
-        else if (API_KEY) {
-          requestOptions.headers['Authorization'] = `Bearer ${API_KEY}`;
-          log.info(`Using configured API key for authorization`);
+      const automaticHeaders = determineAuthHeaders(swaggerDoc, path, method, {
+        apiKey: API_KEY,
+        bearerToken: authTokens.apiAccess,
+        username: API_USERNAME,
+        password: API_PASSWORD
+      });
+
+      for (const [name, value] of Object.entries(automaticHeaders)) {
+        automaticAuthHeaderNames.push(name);
+        if (!hasHeader(requestOptions.headers, name)) {
+          requestOptions.headers[name] = value;
         }
+      }
+
+      if (Object.keys(automaticHeaders).length > 0) {
+        log.info(`Using configured API authentication`);
       }
     }
     
     log.api(method.toUpperCase(), url);
     
-    log.debug(`Request headers: ${JSON.stringify(maskSensitiveHeaders(requestOptions.headers))}`);
+    log.debug(`Request headers: ${JSON.stringify(maskSensitiveHeaders(requestOptions.headers, automaticAuthHeaderNames))}`);
     if (requestOptions.body) {
       const logBody = JSON.parse(requestOptions.body);
       const sensitiveFields = ['password', 'secret', 'token', 'key', 'apiKey', 'api_key'];
@@ -728,75 +741,36 @@ function findAuthEndpoint() {
   return null;
 }
 
-function maskSensitiveHeaders(headers) {
+function maskSensitiveHeaders(headers, additionalSensitiveNames = []) {
   const maskedHeaders = { ...headers };
-  if (maskedHeaders.Authorization) {
-    if (maskedHeaders.Authorization.startsWith('Bearer ')) {
-      maskedHeaders.Authorization = 'Bearer [MASKED]';
-    } else if (maskedHeaders.Authorization.startsWith('Basic ')) {
-      maskedHeaders.Authorization = 'Basic [MASKED]';
+  const sensitiveNames = new Set(
+    ['authorization', 'api-key', 'apikey', 'x-api-key', ...additionalSensitiveNames]
+      .map((name) => name.toLowerCase())
+  );
+
+  for (const name of Object.keys(maskedHeaders)) {
+    if (!sensitiveNames.has(name.toLowerCase())) {
+      continue;
+    }
+
+    const value = maskedHeaders[name];
+    if (
+      name.toLowerCase() === 'authorization' &&
+      typeof value === 'string' &&
+      value.startsWith('Bearer ')
+    ) {
+      maskedHeaders[name] = 'Bearer [MASKED]';
+    } else if (
+      name.toLowerCase() === 'authorization' &&
+      typeof value === 'string' &&
+      value.startsWith('Basic ')
+    ) {
+      maskedHeaders[name] = 'Basic [MASKED]';
     } else {
-      maskedHeaders.Authorization = '[MASKED]';
+      maskedHeaders[name] = '[MASKED]';
     }
   }
   return maskedHeaders;
-}
-
-function determineAuthHeader(path, method) {
-  if (!swaggerDoc) {
-    return getAuthHeader();
-  }
-  
-  try {
-    method = method.toLowerCase();
-    
-    let securityRequirements = [];
-    if (swaggerDoc.paths && 
-        swaggerDoc.paths[path] && 
-        swaggerDoc.paths[path][method] &&
-        swaggerDoc.paths[path][method].security) {
-      securityRequirements = swaggerDoc.paths[path][method].security;
-    } 
-    else if (swaggerDoc.security) {
-      securityRequirements = swaggerDoc.security;
-    }
-    
-    if (securityRequirements.length > 0) {
-      for (const secReq of securityRequirements) {
-        const securitySchemeName = Object.keys(secReq)[0];
-        if (!securitySchemeName) continue;
-        
-        const securitySchemes = swaggerDoc.components?.securitySchemes;
-        if (!securitySchemes || !securitySchemes[securitySchemeName]) continue;
-        
-        const scheme = securitySchemes[securitySchemeName];
-        
-        switch (scheme.type) {
-          case 'http':
-            if (scheme.scheme === 'bearer') {
-              if (API_KEY) {
-                return { 'Authorization': `Bearer ${API_KEY}` };
-              }
-            } else if (scheme.scheme === 'basic') {
-              if (API_USERNAME && API_PASSWORD) {
-                return { 'Authorization': `Basic ${Buffer.from(`${API_USERNAME}:${API_PASSWORD}`).toString('base64')}` };
-              }
-            }
-            break;
-          case 'apiKey':
-            if (scheme.in === 'header' && API_KEY) {
-              return { [scheme.name]: API_KEY };
-            }
-            break;
-        }
-      }
-    }
-    
-    return getAuthHeader();
-  } catch (error) {
-    log.warning(`Error determining auth header: ${error.message}`);
-    return getAuthHeader();
-  }
 }
 
 function storeAuthTokenFromResponse(response, path) {

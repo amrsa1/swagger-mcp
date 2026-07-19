@@ -34,11 +34,11 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "mkdir -p dist && cp src/server.js dist/server.js && chmod +x dist/server.js",
+    "build": "mkdir -p dist && cp src/*.js dist/ && chmod +x dist/server.js",
     "prepublishOnly": "npm run build",
     "start": "node dist/server.js --stdio",
     "dev": "node src/server.js --stdio",
-    "test": "node test/server-test.js"
+    "test": "node test/auth-test.js && node test/server-test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
