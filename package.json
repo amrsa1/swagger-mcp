@@ -1,6 +1,6 @@
 {
   "name": "swagger-mcp",
-  "version": "1.0.8",
+  "version": "2.0.0",
   "description": "MCP Server for Swagger/OpenAPI documentation and API testing",
   "main": "dist/server.js",
   "type": "module",
@@ -31,19 +31,29 @@
     "url": "https://github.com/amrsa1/swagger-mcp/issues"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "mkdir -p dist && cp src/server.js dist/server.js && chmod +x dist/server.js",
-    "prepublishOnly": "npm run build",
+    "build": "node scripts/build.js",
     "start": "node dist/server.js --stdio",
     "dev": "node src/server.js --stdio",
-    "test": "node test/server-test.js"
+    "test": "node --test",
+    "prepack": "npm run build",
+    "test:coverage": "node --experimental-test-coverage --test",
+    "test:package": "node scripts/verify-package.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
-    "chalk": "^5.4.1",
-    "dotenv": "^16.5.0",
-    "node-fetch": "^3.3.2"
+    "@modelcontextprotocol/server": "^2.4.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "dotenv": "^18.0.10",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   }
 }

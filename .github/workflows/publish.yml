@@ -1,220 +1,77 @@
 name: Publish Package
 
-permissions:
-  contents: write
-  packages: write
-  pull-requests: read
-
 on:
   push:
-    tags:
-      - 'v*'
-  release:
-    types: [created]
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      version_type:
-        description: 'Version bump type'
-        required: true
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-swagger-mcp-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-          cache: 'npm'
-          
-      - name: Install dependencies
-        run: npm ci
-        
-      - name: Build project
-        run: npm run build
-        
-      - name: Test server initialization
-        run: npm test
+  test:
+    uses: ./.github/workflows/ci.yml
 
-  publish-npm:
-    needs: build-and-test
+  package:
+    needs: test
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '18'
-          registry-url: 'https://registry.npmjs.org/'
-          cache: 'npm'
-          
-      - name: Install dependencies
-        run: npm ci
-        
-      - name: Build project
-        run: npm run build
-        
-      - name: Publish to npm
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-  publish-npm-after-release:
-    needs: version-and-release
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '18'
-          registry-url: 'https://registry.npmjs.org/'
-          cache: 'npm'
-          
-      - name: Install dependencies
-        run: npm ci
-        
-      - name: Build project
-        run: npm run build
-        
-      - name: Publish to npm
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-  version-and-release:
-    needs: build-and-test
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-          cache: 'npm'
-          
-      - name: Configure Git
+          node-version: '24'
+          cache: npm
+      - name: Confirm the tag matches the package version
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          
-      - name: Install dependencies
-        run: npm ci
-        
-      - name: Build project
-        run: npm run build
-        
-      - name: Bump version
-        id: version
-        run: |
-          npm version ${{ github.event.inputs.version_type }} --no-git-tag-version
-          NEW_VERSION=$(node -p "require('./package.json').version")
-          echo "new_version=v$NEW_VERSION" >> $GITHUB_OUTPUT
-          echo "version_number=$NEW_VERSION" >> $GITHUB_OUTPUT
-          
-      - name: Commit version bump
-        run: |
-          git add package.json
-          git commit -m "Bump version to ${{ steps.version.outputs.version_number }}"
-          
-      - name: Create and push tag
-        run: |
-          git tag ${{ steps.version.outputs.new_version }}
-          git push origin main
-          git push origin ${{ steps.version.outputs.new_version }}
-          
-      - name: Generate Release Notes
-        id: release_notes
-        run: |
-          # Get commit messages since last tag
-          LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -z "$LAST_TAG" ]; then
-            COMMITS=$(git log --oneline --pretty=format:"- %s" -10)
-          else
-            COMMITS=$(git log --oneline --pretty=format:"- %s" ${LAST_TAG}..HEAD)
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Select the Git tag v$version for this package version."
+            exit 1
           fi
-          
-          # Create release notes
-          cat << EOF > release_notes.md
-          ## 🚀 What's New in v${{ steps.version.outputs.version_number }}
-          
-          ### Changes
-          $COMMITS
-          
-          ### 📦 Installation
-          
-          **Global Installation (Recommended):**
-          \`\`\`bash
-          npm install -g swagger-mcp@${{ steps.version.outputs.version_number }}
-          \`\`\`
-          
-          **Or use with npx (no installation required):**
-          \`\`\`bash
-          npx swagger-mcp@${{ steps.version.outputs.version_number }}
-          \`\`\`
-          
-          ### ⚙️ Configuration Examples
-          
-          \`\`\`json
-          {
-            "swagger-mcp": {
-              "command": "npx",
-              "args": ["-y", "swagger-mcp@${{ steps.version.outputs.version_number }}"],
-              "env": {
-                "API_BASE_URL": "https://api.example.com",
-                "API_DOCS_URL": "https://api.example.com/swagger.json",
-                "API_KEY": "your-api-key-here"
-              }
-            }
-          }
-          \`\`\`
-          
-          ### 🔧 Available Tools
-          - **fetch_swagger_info** - Get API overview and authentication requirements
-          - **list_endpoints** - List all available API endpoints with filtering
-          - **get_endpoint_details** - Get detailed information about specific endpoints
-          - **execute_api_request** - Execute API requests with authentication
-          - **validate_api_response** - Validate API responses against schema
-          
-          ### 🔑 Authentication Support
-          - API Keys (Header, Query Parameter)
-          - Bearer Tokens with auto-refresh
-          - Basic Authentication (Username/Password)
-          - Custom headers and dynamic token management
-          
-          For detailed documentation, visit: https://github.com/amrsa1/swagger-mcp
-          EOF
-          
-          echo "Generated release notes:"
-          cat release_notes.md
-
-      - name: Create GitHub release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm ci
+      - name: Pack and test the release artifact
+        run: |
+          release_dir="$RUNNER_TEMP/swagger-mcp-release"
+          mkdir -p "$release_dir"
+          npm pack --pack-destination "$release_dir"
+          npm run test:package -- "$release_dir"/*.tgz
+          cd "$release_dir"
+          sha256sum ./*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ steps.version.outputs.new_version }}
-          release_name: "🚀 swagger-mcp v${{ steps.version.outputs.version_number }}"
-          body_path: release_notes.md
-          draft: false
-          prerelease: false
+          name: swagger-mcp-release
+          path: ${{ runner.temp }}/swagger-mcp-release/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swagger-mcp-release
+          path: ${{ runner.temp }}/swagger-mcp-release/
+      - name: Verify the artifact and publish through npm OIDC
+        working-directory: ${{ runner.temp }}/swagger-mcp-release
+        run: |
+          node - "$(npm --version)" <<'NODE'
+          const [major, minor, patch] = process.argv[2].split('.').map(Number);
+          const supported = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+          if (!supported) throw new Error('Trusted Publishing requires npm 11.5.1 or later');
+          NODE
+          sha256sum --check SHA256SUMS
+          npm publish ./*.tgz --ignore-scripts
